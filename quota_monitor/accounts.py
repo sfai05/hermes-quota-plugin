@@ -71,6 +71,7 @@ SIGNIN_HINTS: Dict[str, Dict[str, Any]] = {
     "grok": {"external_tool": "browser", "optin": "plugins.entries.quota.settings.grokEnabled"},
     "antigravity": {"external_tool": "Antigravity", "optin": "plugins.entries.quota.settings.antigravityEnabled"},
     "experientiallabs": {"env": "EXPLABS_API_KEY", "settings": "/settings?tab=keys&key=EXPLABS_API_KEY"},
+    "synthetic": {"env": "SYNTHETIC_API_KEY", "settings": "/settings?tab=keys&key=SYNTHETIC_API_KEY"},
 }
 
 

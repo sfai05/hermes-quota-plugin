@@ -535,6 +535,7 @@ const PROVIDER_META = {
 	antigravity: { name: "Antigravity", mono: "AG" },
 	minimax: { name: "MiniMax", mono: "MM" },
 	ollama: { name: "Ollama", mono: "OL" },
+	synthetic: { name: "Synthetic", mono: "SY" },
 };
 
 function baseProviderId(pid) {
