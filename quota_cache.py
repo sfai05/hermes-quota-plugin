@@ -52,6 +52,7 @@ import os
 import tempfile
 import threading
 import time
+from contextvars import copy_context
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -393,9 +394,13 @@ def refresh_quota_cache(*, budget: Optional[float] = None) -> dict[str, Any]:
     for provider_id, fetcher in items:
         event = threading.Event()
         events[provider_id] = event
+        # Run each fetcher on a copy of the caller's context: the provider
+        # lookup reads keys through the profile secret scope (ContextVar), which
+        # plain threads do not inherit when this sweep runs inside the gateway
+        # process (the desktop widget's /refresh route) rather than the CLI.
         threading.Thread(
-            target=_worker,
-            args=(provider_id, fetcher, event),
+            target=copy_context().run,
+            args=(_worker, provider_id, fetcher, event),
             name=f"quota-fetch-{provider_id}",
             daemon=True,
         ).start()
@@ -422,8 +427,8 @@ def refresh_quota_cache(*, budget: Optional[float] = None) -> dict[str, Any]:
 
     # Wait only for Codex discovery, not every other provider: a slow unrelated
     # vendor must not consume the announcement collector's entire budget.
-    threading.Thread(target=_special_worker, name="quota-special-reset",
-                     daemon=True).start()
+    threading.Thread(target=copy_context().run, args=(_special_worker,),
+                     name="quota-special-reset", daemon=True).start()
     for event in events.values():
         event.wait(max(0.0, deadline - time.monotonic()))
     special_done.wait(max(0.0, deadline - time.monotonic()))

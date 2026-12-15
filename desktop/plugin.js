@@ -8,9 +8,15 @@
  *
  * Route /quota (full pane) + docked right pane + sidebar nav.
  *
- * Data path: host.requestProfile(route, 'cli.exec', {argv: ['quota', 'status', '--json']})
- *   → focused profile's Hermes CLI → quota_cache.json (offline, fast).
- * Refresh: host.requestProfile(route, 'cli.exec', {argv: ['quota', 'refresh']}).
+ * Data path: ctx.rest('/snapshot') → the plugin's own gateway router
+ *   (dashboard/plugin_api.py) → quota_cache.json (in-process, no CLI spawn).
+ * Refresh: ctx.rest('/refresh', {method: 'POST'}) → the same router runs the
+ *   sweep inside the focused profile's gateway process.
+ *
+ * (Upstream 3.1.0 spawned `hermes quota status --json --cached` via cli.exec;
+ * that paid a full CLI startup + one 1Password read per mapped secret on every
+ * poll, overrunning the 15 s deadline. Kept the CLI only for the Agent Monitor
+ * and account-mutation paths below, which are off by default.)
  *
  * SINGLE SOURCE FILE: keep only at <hermes home>/desktop-plugins/quota/plugin.js.
  * Do NOT also place a copy under profiles/<name>/desktop-plugins/quota.
@@ -511,6 +517,11 @@ const PROVIDER_SVGS = {
 		// logo. Inlined so the widget renders offline.
 		viewBox: "0 0 24 24",
 		body: '<path d="M23.748 4.651c-.254-.124-.364.113-.512.233-.051.04-.094.09-.137.137-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.155-.708-.311-.955-.65-.172-.24-.219-.509-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.094.172.187.129.323-.082.28-.18.553-.266.833-.055.179-.137.218-.328.14a5.5 5.5 0 0 1-1.737-1.179c-.857-.828-1.631-1.743-2.597-2.46a12 12 0 0 0-.689-.47c-.985-.957.13-1.743.387-1.836.27-.098.094-.433-.778-.428-.872.003-1.67.295-2.687.685a3 3 0 0 1-.465.136 9.6 9.6 0 0 0-2.883-.101c-1.885.21-3.39 1.1-4.497 2.622C.082 8.776-.231 10.854.152 13.02c.403 2.284 1.568 4.175 3.36 5.653 1.857 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.132-.284 4.994-1.86.47.234.962.328 1.78.398.629.058 1.235-.031 1.705-.129.735-.155.684-.836.418-.961-2.155-1.004-1.682-.595-2.112-.926 1.095-1.295 2.768-3.598 3.284-6.733.05-.346.115-.834.108-1.114-.004-.171.035-.238.23-.257a4.2 4.2 0 0 0 1.545-.475c1.397-.763 1.96-2.016 2.093-3.517.02-.23-.004-.467-.247-.588M11.58 18.168c-2.088-1.642-3.101-2.183-3.52-2.16-.39.024-.32.472-.234.763.09.288.207.487.371.74.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.168-1.361-.801-2.5-1.86-3.301-3.306-.775-1.393-1.225-2.888-1.299-4.482-.02-.385.094-.522.477-.592a4.7 4.7 0 0 1 1.53-.038c2.131.311 3.946 1.264 5.467 2.774.868.86 1.525 1.887 2.202 2.89.72 1.066 1.494 2.082 2.48 2.915.348.291.626.513.892.677-.802.09-2.14.109-3.055-.615zm1.001-6.44a.306.306 0 0 1 .415-.287.3.3 0 0 1 .113.074.3.3 0 0 1 .086.214c0 .17-.136.307-.308.307a.303.303 0 0 1-.306-.307m3.11 1.596c-.2.081-.4.151-.591.16a1.25 1.25 0 0 1-.798-.254c-.274-.23-.47-.358-.551-.758a1.7 1.7 0 0 1 .015-.588c.07-.327-.007-.537-.238-.727-.188-.156-.426-.199-.689-.199a.6.6 0 0 1-.254-.078.253.253 0 0 1-.114-.358 1 1 0 0 1 .192-.21c.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.392.451.462.576.685.915.176.264.336.536.446.848.066.194-.02.353-.25.45"/>',
+	},
+	synthetic: {
+		// Simple four-point spark, inlined so the widget renders offline.
+		viewBox: "0 0 24 24",
+		body: '<path d="M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z"></path>',
 	},
 };
 
@@ -1045,6 +1056,7 @@ function formatAgeSeconds(seconds) {
 const QUOTA_QUERY_KEY = ["quota", "widget"];
 const SNAPSHOT_KEY = "lastPayload";
 const CLI_TIMEOUT_MS = 15_000;
+const REFRESH_TIMEOUT_MS = 30_000;
 const _refreshInFlight = new Set();
 
 function normalizeQuotaScope(owner) {
@@ -1307,6 +1319,21 @@ async function quotaCli(scope, argv, timeoutMs = CLI_TIMEOUT_MS, options) {
 	}
 }
 
+/** In-process backend (dashboard/plugin_api.py): GET /snapshot reads the cache,
+ *  POST /refresh runs the sweep inside the focused profile's gateway process.
+ *  ctx.rest carries the same focused-agent scope cli.exec used, so a profile
+ *  switch still re-targets the call. */
+async function quotaRest(path, options) {
+	if (!CTX || typeof CTX.rest !== "function") {
+		throw new Error("quota rest unavailable");
+	}
+	return CTX.rest(path, options);
+}
+
+function hasQuotaRest() {
+	return Boolean(CTX && typeof CTX.rest === "function");
+}
+
 /** Out-of-band refresh: at most one in flight, never awaited by the UI. */
 async function refreshQuotaCache(scope) {
 	if (!scope) return false;
@@ -1314,7 +1341,11 @@ async function refreshQuotaCache(scope) {
 	if (_refreshInFlight.has(key)) return false;
 	_refreshInFlight.add(key);
 	try {
-		await quotaCli(scope, ["quota", "refresh"]);
+		if (hasQuotaRest()) {
+			await quotaRest("/refresh", { method: "POST", timeoutMs: REFRESH_TIMEOUT_MS });
+		} else {
+			await quotaCli(scope, ["quota", "refresh"]);
+		}
 		return true;
 	} catch {
 		return false;
@@ -1332,23 +1363,35 @@ function useQuota() {
 	return useQuery({
 		queryKey,
 		queryFn: async () => {
-			const result = await quotaCli(scope, [
-				"quota",
-				"status",
-				"--json",
-				"--cached",
-			]);
-			// cli.exec exposes stdout and stderr as one string; parse the quota
-			// value while ignoring gateway diagnostics. Keep the full envelope so
-			// Keep the full envelope for cache age, timezone, and version metadata.
+			if (!scope) throw new Error("focused quota profile unavailable");
 			let data = null;
-			try {
-				data = parseJsonOutput(result.output || "{}", "providers");
-			} catch {
-				// Unreadable this poll. The last good snapshot is left in place --
-				// writing {} here meant one bad read erased the payload, so a
-				// reload afterwards painted nothing. The refresh below still
-				// fires, so a transient gateway diagnostic self-heals.
+			if (hasQuotaRest()) {
+				// The plugin's own router answers in-process: GET /snapshot reads
+				// quota_cache.json (no network, no CLI spawn, no 1Password reads).
+				const payload = await quotaRest("/snapshot");
+				if (
+					!payload ||
+					typeof payload !== "object" ||
+					!payload.providers ||
+					typeof payload.providers !== "object" ||
+					Array.isArray(payload.providers)
+				) {
+					throw new Error("quota snapshot missing providers");
+				}
+				data = payload;
+			} else {
+				// Older desktop host without ctx.rest: original cli.exec path.
+				const result = await quotaCli(scope, [
+					"quota",
+					"status",
+					"--json",
+					"--cached",
+				]);
+				try {
+					data = parseJsonOutput(result.output || "{}", "providers");
+				} catch {
+					// Unreadable this poll; the refresh below still fires.
+				}
 			}
 			if (data) writeSnapshot(scope, data);
 			// Missing age (no cache yet on this gateway) counts as stale.
@@ -2640,9 +2683,16 @@ function QuotaPane({ page = false } = {}) {
 	const refresh = useMutation({
 		mutationFn: async () => {
 			const scope = normalizeQuotaScope(host.state.focusedSessionOwner.get());
-			await quotaCli(scope, ["quota", "refresh"], CLI_TIMEOUT_MS, {
-				spawnPriority: "foreground",
-			});
+			if (hasQuotaRest()) {
+				await quotaRest("/refresh", {
+					method: "POST",
+					timeoutMs: REFRESH_TIMEOUT_MS,
+				});
+			} else {
+				await quotaCli(scope, ["quota", "refresh"], CLI_TIMEOUT_MS, {
+					spawnPriority: "foreground",
+				});
+			}
 			return scope;
 		},
 		onSuccess: (scope) =>

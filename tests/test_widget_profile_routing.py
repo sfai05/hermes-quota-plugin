@@ -111,7 +111,7 @@ const factory = new Function(
   "CTX",
   "setTimeout",
   "clearTimeout",
-  `${source.slice(start, end)}\nreturn { CLI_TIMEOUT_MS, normalizeQuotaScope, parseJsonOutput, quotaQueryKey, readSnapshot, writeSnapshot, quotaCli, refreshQuotaCache, refreshFocusedQuota: typeof refreshFocusedQuota === "function" ? refreshFocusedQuota : undefined };`,
+  `${source.slice(start, end)}\nreturn { CLI_TIMEOUT_MS, normalizeQuotaScope, parseJsonOutput, quotaQueryKey, readSnapshot, writeSnapshot, quotaCli, quotaRest, hasQuotaRest, refreshQuotaCache, refreshFocusedQuota: typeof refreshFocusedQuota === "function" ? refreshFocusedQuota : undefined };`,
 );
 const api = factory(host, CTX, setTimeout, clearTimeout);
 const invalidated = [];
@@ -122,6 +122,9 @@ const mutationConfig = new Function(
   "quotaCli",
   "CLI_TIMEOUT_MS",
   "quotaQueryKey",
+  "quotaRest",
+  "hasQuotaRest",
+  "REFRESH_TIMEOUT_MS",
   "qc",
   `return (${extractObjectAfter("const refresh = useMutation(")});`,
 )(
@@ -131,6 +134,9 @@ const mutationConfig = new Function(
   api.quotaCli,
   api.CLI_TIMEOUT_MS,
   api.quotaQueryKey,
+  api.quotaRest,
+  api.hasQuotaRest,
+  api.REFRESH_TIMEOUT_MS,
   { invalidateQueries: (request) => invalidated.push(request.queryKey) },
 );
 const useQuotaStart = source.indexOf("function useQuota()");
@@ -148,6 +154,9 @@ const makeUseQuota = new Function(
   "parseJsonOutput",
   "writeSnapshot",
   "readSnapshot",
+  "quotaRest",
+  "hasQuotaRest",
+  "REFRESH_TIMEOUT_MS",
   "refreshQuotaCache",
   `${source.slice(useQuotaStart, useQuotaEnd)}\nreturn useQuota;`,
 );
@@ -188,6 +197,9 @@ const makeUseQuota = new Function(
     api.parseJsonOutput,
     api.writeSnapshot,
     api.readSnapshot,
+    api.quotaRest,
+    api.hasQuotaRest,
+    api.REFRESH_TIMEOUT_MS,
     api.refreshQuotaCache,
   );
   const hookOptions = useQuota();

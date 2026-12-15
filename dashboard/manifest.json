@@ -1,0 +1,11 @@
+{
+  "name": "quota",
+  "label": "Quota",
+  "description": "In-process quota backend for the desktop widget: serves the cached quota snapshot and runs refreshes without spawning the Hermes CLI",
+  "icon": "Gauge",
+  "version": "3.1.0",
+  "tab": {
+    "hidden": true
+  },
+  "api": "plugin_api.py"
+}
